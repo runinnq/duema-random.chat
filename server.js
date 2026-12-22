@@ -100,6 +100,7 @@ let store = {
   topics: [],
   rooms: [],
   seenTopics: {}, // clientId -> { ids: string[], updatedAt: number }
+  bannedClients: [], // { clientId, nickname, reason, bannedAt }[]
   defaultTopicsSeeded: false,
   adminPasswordHash: null,
   adminPasswordSalt: null
@@ -121,6 +122,7 @@ function loadStore() {
         topics: Array.isArray(parsed.topics) ? parsed.topics : [],
         rooms: Array.isArray(parsed.rooms) ? parsed.rooms : [],
         seenTopics: parsed.seenTopics && typeof parsed.seenTopics === 'object' ? parsed.seenTopics : {},
+        bannedClients: Array.isArray(parsed.bannedClients) ? parsed.bannedClients : [],
         defaultTopicsSeeded: Boolean(parsed.defaultTopicsSeeded),
         adminPasswordHash: parsed.adminPasswordHash || null,
         adminPasswordSalt: parsed.adminPasswordSalt || null
@@ -223,7 +225,7 @@ function saveClientSeenSet(clientId, seenSet) {
 }
 
 // =====================================
-// 認証ユーティリティ
+// 認証・BANユーティリティ
 // =====================================
 const adminSessions = new Map(); // token -> expiresAt
 const loginAttempts = new Map(); // ip -> { count, resetAt }
@@ -268,6 +270,11 @@ function requireAdmin(req, res, next) {
   }
   req.adminToken = token;
   next();
+}
+
+function isClientBanned(clientId) {
+  if (!clientId) return false;
+  return store.bannedClients.some((b) => b.clientId === clientId);
 }
 
 function cleanText(val, maxLen, fallback = '') {
@@ -436,6 +443,46 @@ app.delete('/api/admin/topics/:id', requireAdmin, (req, res) => {
   res.json({ ok: true });
 });
 
+app.get('/api/admin/bans', requireAdmin, (req, res) => {
+  res.json({ bans: store.bannedClients });
+});
+
+app.post('/api/admin/bans', requireAdmin, (req, res) => {
+  const clientId = cleanClientId(req.body?.clientId, '');
+  if (!clientId) return res.status(400).json({ error: '有効な端末IDがありません' });
+
+  if (!isClientBanned(clientId)) {
+    const entry = {
+      clientId,
+      nickname: cleanText(req.body?.nickname, 30, '不明'),
+      reason: cleanText(req.body?.reason, 120, '規約違反'),
+      bannedAt: Date.now()
+    };
+    store.bannedClients.unshift(entry);
+    scheduleSave();
+  }
+
+  // 現在オンラインで待機中・チャット中なら即座に強制退出させる
+  for (const [, s] of io.sockets.sockets) {
+    if (s.data.clientId === clientId) {
+      removeFromQueue(s.id);
+      leaveCurrentRoom(s, true);
+      s.emit('error_notice', { message: '利用規約違反により利用が停止されました' });
+    }
+  }
+
+  res.json({ ok: true, bans: store.bannedClients });
+});
+
+app.delete('/api/admin/bans/:clientId', requireAdmin, (req, res) => {
+  const clientId = req.params.clientId;
+  const idx = store.bannedClients.findIndex((b) => b.clientId === clientId);
+  if (idx === -1) return res.status(404).json({ error: '対象が見つかりません' });
+  store.bannedClients.splice(idx, 1);
+  scheduleSave();
+  res.json({ ok: true });
+});
+
 app.get('*', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
@@ -497,6 +544,11 @@ io.on('connection', (socket) => {
     const clientId = cleanClientId(payload?.clientId, socket.id);
     socket.data.clientId = clientId;
 
+    if (isClientBanned(clientId)) {
+      socket.emit('error_notice', { message: '現在この端末は利用停止中です' });
+      return;
+    }
+
     const profile = {
       nickname: cleanText(payload?.nickname, 20, '名無しのデュエリスト'),
       favoriteCard: cleanText(payload?.favoriteCard, 40, '秘密'),
@@ -524,8 +576,20 @@ io.on('connection', (socket) => {
         reported: false,
         reports: [],
         participants: [
-          { id: p1.socketId, nickname: p1.nickname, favoriteCard: p1.favoriteCard, playstyle: p1.playstyle },
-          { id: p2.socketId, nickname: p2.nickname, favoriteCard: p2.favoriteCard, playstyle: p2.playstyle }
+          {
+            id: p1.socketId,
+            clientId: partnerSocket.data.clientId || p1.socketId,
+            nickname: p1.nickname,
+            favoriteCard: p1.favoriteCard,
+            playstyle: p1.playstyle
+          },
+          {
+            id: p2.socketId,
+            clientId,
+            nickname: p2.nickname,
+            favoriteCard: p2.favoriteCard,
+            playstyle: p2.playstyle
+          }
         ],
         messages: []
       };
@@ -676,7 +740,6 @@ io.on('connection', (socket) => {
     const msg = room.messages.find((m) => m.id === messageId);
     if (!msg) return;
     if (msg.type !== 'text' && msg.type !== 'image') return;
-    // 相手のコメントのみリアクション可能
     if (msg.senderId === socket.id) return;
 
     if (!msg.reactions || typeof msg.reactions !== 'object') {
@@ -757,17 +820,13 @@ io.on('connection', (socket) => {
       if (noBackToBack.length > 0) notInRoom = noBackToBack;
     }
 
-    // 1. 両者とも過去に一度も引いていないお題を最優先
     let pool = notInRoom.filter((t) => !seenDrawer.has(t.id) && !seenPartner.has(t.id));
-    // 2. なければ引いた本人が未見のお題
     if (pool.length === 0) {
       pool = notInRoom.filter((t) => !seenDrawer.has(t.id));
     }
-    // 3. なければ相手が未見のお題
     if (pool.length === 0) {
       pool = notInRoom.filter((t) => !seenPartner.has(t.id));
     }
-    // 4. 両者とも全件消化済みの場合のみ履歴を1周リセットして未出題のルーム内候補から抽選
     if (pool.length === 0) {
       cycled = true;
       seenDrawer = new Set(active.usedTopicIds);
