@@ -525,6 +525,7 @@ function leaveCurrentRoom(socket, notifyPartner) {
   const active = activeRooms.get(roomId);
   if (active) {
     if (notifyPartner) {
+      socket.to(roomId).emit('partner_typing', { isTyping: false });
       socket.to(roomId).emit('partner_left', {
         message: '相手がチャットから退出しました'
       });
@@ -704,6 +705,14 @@ io.on('connection', (socket) => {
 
   socket.on('cancel_search', () => {
     removeFromQueue(socket.id);
+  });
+
+  socket.on('typing', (payload) => {
+    const roomId = socket.data.roomId;
+    if (!roomId || !activeRooms.has(roomId)) return;
+    socket.to(roomId).emit('partner_typing', {
+      isTyping: Boolean(payload?.isTyping)
+    });
   });
 
   socket.on('send_message', (payload) => {
@@ -967,6 +976,7 @@ io.on('connection', (socket) => {
     const roomId = socket.data.roomId;
     const clientId = socket.data.clientId;
     if (roomId && clientId && activeRooms.has(roomId)) {
+      socket.to(roomId).emit('partner_typing', { isTyping: false });
       socket.to(roomId).emit('partner_temporarily_away', {
         message: '相手が一時的にオフラインです（再接続待ち...）'
       });
