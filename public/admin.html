@@ -96,7 +96,7 @@
     .stat-label { font-size: 11.5px; color: #94a3b8; margin-bottom: 4px; }
     .stat-value { font-size: 20px; font-weight: 900; }
 
-    .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
     .tab-btn {
       cursor: pointer;
       border: 1px solid rgba(255,255,255,0.15);
@@ -311,6 +311,7 @@
       <div class="tabs">
         <button type="button" id="tabRoomsBtn" class="tab-btn active">会話・画像履歴</button>
         <button type="button" id="tabTopicsBtn" class="tab-btn">お題管理</button>
+        <button type="button" id="tabBansBtn" class="tab-btn">BAN管理</button>
       </div>
 
       <section id="roomsPanel" class="rooms-layout">
@@ -347,6 +348,13 @@
         </form>
         <div id="topicList" class="topic-list"></div>
       </section>
+
+      <section id="bansPanel" class="card hidden">
+        <div class="card-head">
+          <strong style="font-size:13.5px;">BAN中の端末（<span id="banCountLabel">0</span>件）</strong>
+        </div>
+        <div id="banList" class="topic-list"></div>
+      </section>
     </main>
   </div>
 
@@ -367,6 +375,7 @@
       let token = sessionStorage.getItem(TOKEN_KEY) || '';
       let allRooms = [];
       let selectedRoomId = null;
+      let bannedIdSet = new Set();
 
       const el = (id) => document.getElementById(id);
 
@@ -394,8 +403,10 @@
 
       const tabRoomsBtn = el('tabRoomsBtn');
       const tabTopicsBtn = el('tabTopicsBtn');
+      const tabBansBtn = el('tabBansBtn');
       const roomsPanel = el('roomsPanel');
       const topicsPanel = el('topicsPanel');
+      const bansPanel = el('bansPanel');
 
       const roomFilter = el('roomFilter');
       const roomList = el('roomList');
@@ -406,6 +417,9 @@
       const newTopicInput = el('newTopicInput');
       const topicCountLabel = el('topicCountLabel');
       const topicList = el('topicList');
+
+      const banCountLabel = el('banCountLabel');
+      const banList = el('banList');
 
       const imgLightbox = el('imgLightbox');
       const lightboxImg = el('lightboxImg');
@@ -525,19 +539,18 @@
 
       refreshBtn.addEventListener('click', () => loadAll());
 
-      tabRoomsBtn.addEventListener('click', () => {
-        tabRoomsBtn.classList.add('active');
-        tabTopicsBtn.classList.remove('active');
-        roomsPanel.classList.remove('hidden');
-        topicsPanel.classList.add('hidden');
-      });
+      function switchTab(name) {
+        tabRoomsBtn.classList.toggle('active', name === 'rooms');
+        tabTopicsBtn.classList.toggle('active', name === 'topics');
+        tabBansBtn.classList.toggle('active', name === 'bans');
+        roomsPanel.classList.toggle('hidden', name !== 'rooms');
+        topicsPanel.classList.toggle('hidden', name !== 'topics');
+        bansPanel.classList.toggle('hidden', name !== 'bans');
+      }
 
-      tabTopicsBtn.addEventListener('click', () => {
-        tabTopicsBtn.classList.add('active');
-        tabRoomsBtn.classList.remove('active');
-        topicsPanel.classList.remove('hidden');
-        roomsPanel.classList.add('hidden');
-      });
+      tabRoomsBtn.addEventListener('click', () => switchTab('rooms'));
+      tabTopicsBtn.addEventListener('click', () => switchTab('topics'));
+      tabBansBtn.addEventListener('click', () => switchTab('bans'));
 
       roomFilter.addEventListener('change', renderRooms);
 
@@ -547,10 +560,11 @@
       });
 
       async function loadAll() {
-        const [stats, roomsData, topicsData] = await Promise.all([
+        const [stats, roomsData, topicsData, bansData] = await Promise.all([
           api('/api/admin/stats'),
           api('/api/admin/rooms'),
-          api('/api/admin/topics')
+          api('/api/admin/topics'),
+          api('/api/admin/bans')
         ]);
 
         statOnline.textContent = stats.onlineCount + '人';
@@ -561,6 +575,10 @@
         allRooms = roomsData.rooms || [];
         renderRooms();
         renderTopics(topicsData.topics || []);
+
+        const bans = bansData.bans || [];
+        bannedIdSet = new Set(bans.map((b) => b.clientId));
+        renderBans(bans);
 
         if (selectedRoomId && allRooms.some((r) => r.id === selectedRoomId)) {
           await loadRoomDetail(selectedRoomId);
@@ -655,11 +673,44 @@
         pHead.textContent = '参加者プロフィール（開始: ' + fmtDate(r.createdAt) + '）';
         pBox.appendChild(pHead);
         (r.participants || []).forEach((p) => {
+          const row = document.createElement('div');
+          row.style.cssText = 'display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:6px;';
+
           const line = document.createElement('div');
           line.className = 'detail-msg-text';
           const ps = p.playstyle === 'gachi' ? 'ガチ' : 'カジュアル';
           line.textContent = '・' + p.nickname + ' [' + ps + '] / ' + (p.favoriteCard || '-');
-          pBox.appendChild(line);
+          row.appendChild(line);
+
+          if (p.clientId) {
+            const isBanned = bannedIdSet.has(p.clientId);
+            const banBtn = document.createElement('button');
+            banBtn.type = 'button';
+            banBtn.className = 'btn btn-sm ' + (isBanned ? 'btn-ghost' : 'btn-danger');
+            banBtn.textContent = isBanned ? 'BAN解除' : 'このユーザーをBAN';
+            banBtn.addEventListener('click', async () => {
+              if (isBanned) {
+                if (!confirm(p.nickname + ' のBANを解除しますか？')) return;
+                await api('/api/admin/bans/' + encodeURIComponent(p.clientId), { method: 'DELETE' });
+              } else {
+                const defaultReason = (r.reports && r.reports[0] && r.reports[0].reason) || '規約違反';
+                const reason = prompt(p.nickname + ' をBANする理由を入力してください', defaultReason);
+                if (reason === null) return;
+                await api('/api/admin/bans', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    clientId: p.clientId,
+                    nickname: p.nickname,
+                    reason
+                  })
+                });
+              }
+              await loadAll();
+            });
+            row.appendChild(banBtn);
+          }
+
+          pBox.appendChild(row);
         });
         roomDetail.appendChild(pBox);
 
@@ -760,6 +811,40 @@
           row.appendChild(text);
           row.appendChild(del);
           topicList.appendChild(row);
+        });
+      }
+
+      function renderBans(bans) {
+        banCountLabel.textContent = bans.length;
+        banList.innerHTML = '';
+        if (bans.length === 0) {
+          const note = document.createElement('div');
+          note.className = 'empty-note';
+          note.textContent = '現在BANされている端末はありません';
+          banList.appendChild(note);
+          return;
+        }
+
+        bans.forEach((b) => {
+          const row = document.createElement('div');
+          row.className = 'topic-row';
+          const info = document.createElement('div');
+          info.className = 'topic-text';
+          info.textContent = b.nickname + '（理由: ' + (b.reason || '規約違反') + ' / ' + fmtDate(b.bannedAt) + '）';
+
+          const unbanBtn = document.createElement('button');
+          unbanBtn.type = 'button';
+          unbanBtn.className = 'btn btn-ghost btn-sm';
+          unbanBtn.textContent = '解除';
+          unbanBtn.addEventListener('click', async () => {
+            if (!confirm(b.nickname + ' のBANを解除しますか？')) return;
+            await api('/api/admin/bans/' + encodeURIComponent(b.clientId), { method: 'DELETE' });
+            await loadAll();
+          });
+
+          row.appendChild(info);
+          row.appendChild(unbanBtn);
+          banList.appendChild(row);
         });
       }
 
