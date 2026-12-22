@@ -1,0 +1,784 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>管理画面 | DM-CONNECT</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Hiragino Sans", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+      background: #0b1120;
+      color: #f1f5f9;
+      min-height: 100dvh;
+    }
+    .hidden { display: none !important; }
+    button, input, select { font-family: inherit; }
+
+    .auth-screen {
+      min-height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .auth-card {
+      width: min(380px, 100%);
+      background: #111827;
+      border: 1px solid rgba(255,255,255,0.12);
+      border-radius: 16px;
+      padding: 24px 20px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.45);
+    }
+    .auth-card h1 { font-size: 19px; margin-bottom: 6px; }
+    .auth-card p { font-size: 12.5px; color: #94a3b8; margin-bottom: 16px; line-height: 1.5; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 12px; color: #cbd5e1; margin-bottom: 5px; }
+    .input {
+      width: 100%;
+      background: #090d16;
+      border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 10px;
+      padding: 10px 12px;
+      color: #fff;
+      font-size: 14px;
+      outline: none;
+    }
+    .input:focus { border-color: #38bdf8; }
+    .btn {
+      cursor: pointer;
+      border: none;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-size: 13.5px;
+      font-weight: 700;
+      color: #fff;
+      background: #2563eb;
+      transition: filter 0.15s;
+    }
+    .btn:hover { filter: brightness(1.1); }
+    .btn-block { width: 100%; }
+    .btn-ghost { background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.18); color: #e2e8f0; }
+    .btn-danger { background: #dc2626; }
+    .btn-sm { padding: 6px 11px; font-size: 12px; }
+    .err-msg { color: #fca5a5; font-size: 12px; margin-top: 8px; min-height: 16px; }
+
+    .topbar {
+      background: #0f172a;
+      border-bottom: 1px solid rgba(255,255,255,0.1);
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .topbar h1 { font-size: 17px; }
+    .topbar-sub { font-size: 11px; color: #94a3b8; }
+    .topbar-actions { display: flex; gap: 8px; }
+
+    .container { max-width: 1180px; margin: 0 auto; padding: 16px; }
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    @media (max-width: 720px) {
+      .stats-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    .stat-card {
+      background: #111827;
+      border: 1px solid rgba(255,255,255,0.09);
+      border-radius: 12px;
+      padding: 12px 14px;
+    }
+    .stat-label { font-size: 11.5px; color: #94a3b8; margin-bottom: 4px; }
+    .stat-value { font-size: 20px; font-weight: 900; }
+
+    .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+    .tab-btn {
+      cursor: pointer;
+      border: 1px solid rgba(255,255,255,0.15);
+      background: #111827;
+      color: #cbd5e1;
+      padding: 9px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 700;
+    }
+    .tab-btn.active { background: #2563eb; border-color: #3b82f6; color: #fff; }
+
+    .rooms-layout {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 14px;
+      align-items: start;
+    }
+    @media (max-width: 860px) {
+      .rooms-layout { grid-template-columns: 1fr; }
+    }
+    .card {
+      background: #111827;
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .card-head {
+      padding: 11px 14px;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .room-list { max-height: 66dvh; overflow-y: auto; }
+    .room-item {
+      padding: 12px 14px;
+      border-bottom: 1px solid rgba(255,255,255,0.06);
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    .room-item:hover { background: rgba(255,255,255,0.04); }
+    .room-item.active { background: rgba(37, 99, 235, 0.22); }
+    .badge {
+      display: inline-block;
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 999px;
+      margin-right: 4px;
+    }
+    .badge-report { background: rgba(239, 68, 68, 0.28); color: #fca5a5; }
+    .badge-live { background: rgba(34, 197, 94, 0.24); color: #86efac; }
+    .room-names { font-size: 13.5px; font-weight: 700; margin: 5px 0 3px; }
+    .room-meta { font-size: 11px; color: #94a3b8; }
+
+    .detail-body {
+      padding: 14px;
+      max-height: 66dvh;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .detail-msg {
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 10px;
+      padding: 9px 11px;
+    }
+    .detail-msg-head {
+      font-size: 11px;
+      color: #94a3b8;
+      margin-bottom: 4px;
+      display: flex;
+      justify-content: space-between;
+    }
+    .detail-msg-text { font-size: 13.5px; white-space: pre-wrap; word-break: break-word; }
+    .detail-msg img {
+      max-width: 240px;
+      max-height: 240px;
+      border-radius: 8px;
+      cursor: zoom-in;
+      margin-top: 4px;
+      display: block;
+    }
+    .detail-reactions {
+      margin-top: 6px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+    .react-pill {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(245, 158, 11, 0.2);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      color: #fde68a;
+    }
+    .report-box {
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.45);
+      border-radius: 10px;
+      padding: 9px 12px;
+      font-size: 12px;
+      color: #fecaca;
+    }
+
+    .topic-form {
+      display: flex;
+      gap: 8px;
+      padding: 14px;
+      border-bottom: 1px solid rgba(255,255,255,0.08);
+    }
+    .topic-list {
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .topic-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .topic-text { font-size: 13.5px; word-break: break-word; flex: 1; }
+    .empty-note { color: #94a3b8; font-size: 13px; padding: 20px; text-align: center; }
+
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background: rgba(0, 0, 0, 0.88);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      cursor: zoom-out;
+    }
+    .lightbox img { max-width: 95vw; max-height: 92dvh; border-radius: 10px; }
+  </style>
+</head>
+<body>
+  <div id="authScreen" class="auth-screen">
+    <div id="setupBox" class="auth-card hidden">
+      <h1>初回パスワード設定</h1>
+      <p>管理画面を保護するためのパスワードを設定してください（6文字以上）。</p>
+      <div class="field">
+        <label for="setupPass">新しいパスワード</label>
+        <input id="setupPass" type="password" class="input" autocomplete="new-password" />
+      </div>
+      <div class="field">
+        <label for="setupPassConfirm">確認用</label>
+        <input id="setupPassConfirm" type="password" class="input" autocomplete="new-password" />
+      </div>
+      <button type="button" id="setupBtn" class="btn btn-block">設定してログイン</button>
+      <div id="setupErr" class="err-msg"></div>
+    </div>
+
+    <div id="loginBox" class="auth-card hidden">
+      <h1>DM-CONNECT 管理画面</h1>
+      <p id="envPassNote">管理者パスワードを入力してログインしてください。</p>
+      <div class="field">
+        <label for="loginPass">パスワード</label>
+        <input id="loginPass" type="password" class="input" autocomplete="current-password" />
+      </div>
+      <button type="button" id="loginBtn" class="btn btn-block">ログイン</button>
+      <div id="loginErr" class="err-msg"></div>
+    </div>
+  </div>
+
+  <div id="dashboard" class="hidden">
+    <header class="topbar">
+      <div>
+        <h1>DM-CONNECT 管理画面</h1>
+        <div class="topbar-sub">会話履歴・画像履歴は48時間（2日）保持され、経過後に自動削除されます</div>
+      </div>
+      <div class="topbar-actions">
+        <button type="button" id="refreshBtn" class="btn btn-ghost btn-sm">更新</button>
+        <button type="button" id="logoutBtn" class="btn btn-ghost btn-sm">ログアウト</button>
+      </div>
+    </header>
+
+    <main class="container">
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">オンライン接続</div>
+          <div class="stat-value" id="statOnline">-</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">待機中（TCG）</div>
+          <div class="stat-value" id="statWaiting">-</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">保存中ルーム（2日以内）</div>
+          <div class="stat-value" id="statRooms">-</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">登録お題数</div>
+          <div class="stat-value" id="statTopics">-</div>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button type="button" id="tabRoomsBtn" class="tab-btn active">会話・画像履歴</button>
+        <button type="button" id="tabTopicsBtn" class="tab-btn">お題管理</button>
+      </div>
+
+      <section id="roomsPanel" class="rooms-layout">
+        <div class="card">
+          <div class="card-head">
+            <strong style="font-size:13.5px;">履歴一覧</strong>
+            <select id="roomFilter" class="input" style="width:auto; padding:5px 8px; font-size:12px;">
+              <option value="all">すべて</option>
+              <option value="reported">通報ありのみ</option>
+              <option value="active">通話中のみ</option>
+            </select>
+          </div>
+          <div id="roomList" class="room-list"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <strong style="font-size:13.5px;">会話・画像詳細</strong>
+            <button type="button" id="deleteRoomBtn" class="btn btn-danger btn-sm hidden">この履歴を削除</button>
+          </div>
+          <div id="roomDetail" class="detail-body">
+            <div class="empty-note">左の一覧からルームを選択してください</div>
+          </div>
+        </div>
+      </section>
+
+      <section id="topicsPanel" class="card hidden">
+        <div class="card-head">
+          <strong style="font-size:13.5px;">登録お題（<span id="topicCountLabel">0</span>件）</strong>
+        </div>
+        <form id="addTopicForm" class="topic-form">
+          <input id="newTopicInput" type="text" class="input" maxlength="120" placeholder="例：一番思い出深い切り札カードは？" />
+          <button type="submit" id="addTopicBtn" class="btn" style="white-space:nowrap;">追加</button>
+        </form>
+        <div id="topicList" class="topic-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="imgLightbox" class="lightbox hidden">
+    <img id="lightboxImg" alt="拡大画像" />
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      const TOKEN_KEY = 'dm_connect_admin_token';
+      const REACTION_LABELS = {
+        like: 'いいね！',
+        agree: 'わかるなぁ',
+        god: '神でヤバい'
+      };
+      let token = sessionStorage.getItem(TOKEN_KEY) || '';
+      let allRooms = [];
+      let selectedRoomId = null;
+
+      const el = (id) => document.getElementById(id);
+
+      const authScreen = el('authScreen');
+      const setupBox = el('setupBox');
+      const setupPass = el('setupPass');
+      const setupPassConfirm = el('setupPassConfirm');
+      const setupBtn = el('setupBtn');
+      const setupErr = el('setupErr');
+
+      const loginBox = el('loginBox');
+      const envPassNote = el('envPassNote');
+      const loginPass = el('loginPass');
+      const loginBtn = el('loginBtn');
+      const loginErr = el('loginErr');
+
+      const dashboard = el('dashboard');
+      const refreshBtn = el('refreshBtn');
+      const logoutBtn = el('logoutBtn');
+
+      const statOnline = el('statOnline');
+      const statWaiting = el('statWaiting');
+      const statRooms = el('statRooms');
+      const statTopics = el('statTopics');
+
+      const tabRoomsBtn = el('tabRoomsBtn');
+      const tabTopicsBtn = el('tabTopicsBtn');
+      const roomsPanel = el('roomsPanel');
+      const topicsPanel = el('topicsPanel');
+
+      const roomFilter = el('roomFilter');
+      const roomList = el('roomList');
+      const roomDetail = el('roomDetail');
+      const deleteRoomBtn = el('deleteRoomBtn');
+
+      const addTopicForm = el('addTopicForm');
+      const newTopicInput = el('newTopicInput');
+      const topicCountLabel = el('topicCountLabel');
+      const topicList = el('topicList');
+
+      const imgLightbox = el('imgLightbox');
+      const lightboxImg = el('lightboxImg');
+
+      function fmtDate(ts) {
+        if (!ts) return '-';
+        const d = new Date(ts);
+        return (d.getMonth() + 1) + '/' + d.getDate() + ' ' +
+          String(d.getHours()).padStart(2, '0') + ':' +
+          String(d.getMinutes()).padStart(2, '0');
+      }
+
+      async function api(url, opts = {}) {
+        const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+        if (token) headers.Authorization = 'Bearer ' + token;
+        const res = await fetch(url, Object.assign({}, opts, { headers }));
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          if (res.status === 401 && token && !url.includes('/login')) {
+            token = '';
+            sessionStorage.removeItem(TOKEN_KEY);
+            await initAuth();
+          }
+          throw new Error(data.error || '通信エラーが発生しました');
+        }
+        return data;
+      }
+
+      async function initAuth() {
+        dashboard.classList.add('hidden');
+        authScreen.classList.remove('hidden');
+        setupBox.classList.add('hidden');
+        loginBox.classList.add('hidden');
+
+        if (token) {
+          try {
+            await loadAll();
+            authScreen.classList.add('hidden');
+            dashboard.classList.remove('hidden');
+            return;
+          } catch (e) {
+            token = '';
+            sessionStorage.removeItem(TOKEN_KEY);
+          }
+        }
+
+        const st = await api('/api/admin/status');
+        if (st.needsSetup) {
+          setupBox.classList.remove('hidden');
+        } else {
+          if (st.usesEnvPassword) {
+            envPassNote.textContent = '環境変数 ADMIN_PASSWORD でログインしてください。';
+          }
+          loginBox.classList.remove('hidden');
+        }
+      }
+
+      setupBtn.addEventListener('click', async () => {
+        setupErr.textContent = '';
+        const p1 = setupPass.value;
+        const p2 = setupPassConfirm.value;
+        if (p1.length < 6) {
+          setupErr.textContent = '6文字以上で入力してください';
+          return;
+        }
+        if (p1 !== p2) {
+          setupErr.textContent = '確認用パスワードが一致しません';
+          return;
+        }
+        try {
+          const data = await api('/api/admin/setup', {
+            method: 'POST',
+            body: JSON.stringify({ password: p1 })
+          });
+          token = data.token;
+          sessionStorage.setItem(TOKEN_KEY, token);
+          setupPass.value = '';
+          setupPassConfirm.value = '';
+          await loadAll();
+          authScreen.classList.add('hidden');
+          dashboard.classList.remove('hidden');
+        } catch (err) {
+          setupErr.textContent = err.message;
+        }
+      });
+
+      loginBtn.addEventListener('click', doLogin);
+      loginPass.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') doLogin();
+      });
+
+      async function doLogin() {
+        loginErr.textContent = '';
+        try {
+          const data = await api('/api/admin/login', {
+            method: 'POST',
+            body: JSON.stringify({ password: loginPass.value })
+          });
+          token = data.token;
+          sessionStorage.setItem(TOKEN_KEY, token);
+          loginPass.value = '';
+          await loadAll();
+          authScreen.classList.add('hidden');
+          dashboard.classList.remove('hidden');
+        } catch (err) {
+          loginErr.textContent = err.message;
+        }
+      }
+
+      logoutBtn.addEventListener('click', async () => {
+        try { await api('/api/admin/logout', { method: 'POST' }); } catch (e) {}
+        token = '';
+        sessionStorage.removeItem(TOKEN_KEY);
+        selectedRoomId = null;
+        await initAuth();
+      });
+
+      refreshBtn.addEventListener('click', () => loadAll());
+
+      tabRoomsBtn.addEventListener('click', () => {
+        tabRoomsBtn.classList.add('active');
+        tabTopicsBtn.classList.remove('active');
+        roomsPanel.classList.remove('hidden');
+        topicsPanel.classList.add('hidden');
+      });
+
+      tabTopicsBtn.addEventListener('click', () => {
+        tabTopicsBtn.classList.add('active');
+        tabRoomsBtn.classList.remove('active');
+        topicsPanel.classList.remove('hidden');
+        roomsPanel.classList.add('hidden');
+      });
+
+      roomFilter.addEventListener('change', renderRooms);
+
+      imgLightbox.addEventListener('click', () => {
+        imgLightbox.classList.add('hidden');
+        lightboxImg.src = '';
+      });
+
+      async function loadAll() {
+        const [stats, roomsData, topicsData] = await Promise.all([
+          api('/api/admin/stats'),
+          api('/api/admin/rooms'),
+          api('/api/admin/topics')
+        ]);
+
+        statOnline.textContent = stats.onlineCount + '人';
+        statWaiting.textContent = stats.waitingCount + '人';
+        statRooms.textContent = stats.storedRooms + '件';
+        statTopics.textContent = stats.topicCount + '件';
+
+        allRooms = roomsData.rooms || [];
+        renderRooms();
+        renderTopics(topicsData.topics || []);
+
+        if (selectedRoomId && allRooms.some((r) => r.id === selectedRoomId)) {
+          await loadRoomDetail(selectedRoomId);
+        } else {
+          selectedRoomId = null;
+          deleteRoomBtn.classList.add('hidden');
+          roomDetail.innerHTML = '';
+          const note = document.createElement('div');
+          note.className = 'empty-note';
+          note.textContent = '左の一覧からルームを選択してください';
+          roomDetail.appendChild(note);
+        }
+      }
+
+      function renderRooms() {
+        const f = roomFilter.value;
+        const filtered = allRooms.filter((r) => {
+          if (f === 'reported') return r.reported;
+          if (f === 'active') return r.active;
+          return true;
+        });
+
+        roomList.innerHTML = '';
+        if (filtered.length === 0) {
+          const note = document.createElement('div');
+          note.className = 'empty-note';
+          note.textContent = '該当する履歴はありません';
+          roomList.appendChild(note);
+          return;
+        }
+
+        filtered.forEach((r) => {
+          const item = document.createElement('div');
+          item.className = 'room-item' + (r.id === selectedRoomId ? ' active' : '');
+
+          const badges = document.createElement('div');
+          if (r.active) {
+            const liveB = document.createElement('span');
+            liveB.className = 'badge badge-live';
+            liveB.textContent = '通話中';
+            badges.appendChild(liveB);
+          }
+          if (r.reported) {
+            const repB = document.createElement('span');
+            repB.className = 'badge badge-report';
+            repB.textContent = '通報 ' + r.reportCount;
+            badges.appendChild(repB);
+          }
+          if (badges.childNodes.length > 0) {
+            item.appendChild(badges);
+          }
+
+          const names = document.createElement('div');
+          names.className = 'room-names';
+          const pNames = (r.participants || []).map((p) => p.nickname).join(' × ');
+          names.textContent = pNames || '不明な参加者';
+
+          const meta = document.createElement('div');
+          meta.className = 'room-meta';
+          meta.textContent = fmtDate(r.lastActivityAt || r.createdAt) +
+            ' | 発言 ' + r.messageCount + '件 / 画像 ' + r.imageCount + '枚';
+
+          item.appendChild(names);
+          item.appendChild(meta);
+          item.addEventListener('click', () => loadRoomDetail(r.id));
+          roomList.appendChild(item);
+        });
+      }
+
+      async function loadRoomDetail(roomId) {
+        selectedRoomId = roomId;
+        renderRooms();
+        const data = await api('/api/admin/rooms/' + encodeURIComponent(roomId));
+        const r = data.room;
+
+        deleteRoomBtn.classList.remove('hidden');
+        roomDetail.innerHTML = '';
+
+        if (r.reports && r.reports.length > 0) {
+          r.reports.forEach((rep) => {
+            const box = document.createElement('div');
+            box.className = 'report-box';
+            box.textContent = '[通報] ' + fmtDate(rep.timestamp) + ' / ' + rep.by + '：' + rep.reason;
+            roomDetail.appendChild(box);
+          });
+        }
+
+        const pBox = document.createElement('div');
+        pBox.className = 'detail-msg';
+        const pHead = document.createElement('div');
+        pHead.className = 'detail-msg-head';
+        pHead.textContent = '参加者プロフィール（開始: ' + fmtDate(r.createdAt) + '）';
+        pBox.appendChild(pHead);
+        (r.participants || []).forEach((p) => {
+          const line = document.createElement('div');
+          line.className = 'detail-msg-text';
+          const ps = p.playstyle === 'gachi' ? 'ガチ' : 'カジュアル';
+          line.textContent = '・' + p.nickname + ' [' + ps + '] / ' + (p.favoriteCard || '-');
+          pBox.appendChild(line);
+        });
+        roomDetail.appendChild(pBox);
+
+        if (!r.messages || r.messages.length === 0) {
+          const note = document.createElement('div');
+          note.className = 'empty-note';
+          note.textContent = 'まだ発言・画像はありません';
+          roomDetail.appendChild(note);
+          return;
+        }
+
+        r.messages.forEach((m) => {
+          const card = document.createElement('div');
+          card.className = 'detail-msg';
+
+          const head = document.createElement('div');
+          head.className = 'detail-msg-head';
+          const who = document.createElement('span');
+          who.textContent = m.type === 'topic'
+            ? 'お題ドロー（' + m.senderName + '）'
+            : (m.senderName || 'ユーザー');
+          const when = document.createElement('span');
+          when.textContent = fmtDate(m.timestamp);
+          head.appendChild(who);
+          head.appendChild(when);
+          card.appendChild(head);
+
+          if (m.type === 'image') {
+            const img = document.createElement('img');
+            img.src = m.dataUrl;
+            img.alt = '送信画像';
+            img.addEventListener('click', () => {
+              lightboxImg.src = m.dataUrl;
+              imgLightbox.classList.remove('hidden');
+            });
+            card.appendChild(img);
+          } else {
+            const body = document.createElement('div');
+            body.className = 'detail-msg-text';
+            body.textContent = m.text;
+            card.appendChild(body);
+          }
+
+          if (m.reactions && typeof m.reactions === 'object') {
+            const activeKeys = ['like', 'agree', 'god'].filter(
+              (k) => Array.isArray(m.reactions[k]) && m.reactions[k].length > 0
+            );
+            if (activeKeys.length > 0) {
+              const tray = document.createElement('div');
+              tray.className = 'detail-reactions';
+              activeKeys.forEach((k) => {
+                const pill = document.createElement('span');
+                pill.className = 'react-pill';
+                pill.textContent = REACTION_LABELS[k];
+                tray.appendChild(pill);
+              });
+              card.appendChild(tray);
+            }
+          }
+
+          roomDetail.appendChild(card);
+        });
+      }
+
+      deleteRoomBtn.addEventListener('click', async () => {
+        if (!selectedRoomId) return;
+        if (!confirm('この会話・画像履歴を完全に削除しますか？')) return;
+        await api('/api/admin/rooms/' + encodeURIComponent(selectedRoomId), { method: 'DELETE' });
+        selectedRoomId = null;
+        await loadAll();
+      });
+
+      function renderTopics(topics) {
+        topicCountLabel.textContent = topics.length;
+        topicList.innerHTML = '';
+        if (topics.length === 0) {
+          const note = document.createElement('div');
+          note.className = 'empty-note';
+          note.textContent = 'お題がまだ登録されていません。上の入力欄から追加してください。';
+          topicList.appendChild(note);
+          return;
+        }
+
+        topics.forEach((t) => {
+          const row = document.createElement('div');
+          row.className = 'topic-row';
+          const text = document.createElement('div');
+          text.className = 'topic-text';
+          text.textContent = t.text;
+          const del = document.createElement('button');
+          del.type = 'button';
+          del.className = 'btn btn-danger btn-sm';
+          del.textContent = '削除';
+          del.addEventListener('click', async () => {
+            await api('/api/admin/topics/' + encodeURIComponent(t.id), { method: 'DELETE' });
+            await loadAll();
+          });
+          row.appendChild(text);
+          row.appendChild(del);
+          topicList.appendChild(row);
+        });
+      }
+
+      addTopicForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const text = newTopicInput.value.trim();
+        if (!text) return;
+        await api('/api/admin/topics', {
+          method: 'POST',
+          body: JSON.stringify({ text })
+        });
+        newTopicInput.value = '';
+        await loadAll();
+      });
+
+      initAuth().catch((e) => {
+        console.error(e);
+      });
+    })();
+  </script>
+</body>
+</html>
