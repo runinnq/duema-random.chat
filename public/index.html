@@ -2197,6 +2197,25 @@
       if (typeof window.io === 'function') {
         socket = window.io();
 
+        socket.on('connect', () => {
+          // チャット画面にいる状態で再接続されたら元のルームへ自動復帰する
+          if (!state.chatEnded && !chatView.classList.contains('hidden')) {
+            socket.emit('resume_room', { clientId });
+          }
+        });
+
+        socket.on('room_resumed', () => {
+          showToast('チャットに再接続しました');
+        });
+
+        socket.on('partner_temporarily_away', (data) => {
+          appendSystem(data?.message || '相手が一時的にオフラインです');
+        });
+
+        socket.on('partner_reconnected', (data) => {
+          appendSystem(data?.message || '相手が再接続しました');
+        });
+
         socket.on('online_count', (data) => {
           const dot = onlineCountBadge.querySelector('.online-dot');
           const txt = onlineCountBadge.querySelector('span:last-child');
@@ -2299,7 +2318,11 @@
         });
 
         socket.on('disconnect', () => {
-          showToast('サーバーとの接続が切れました');
+          if (!state.chatEnded && !chatView.classList.contains('hidden')) {
+            showToast('接続が一時的に切れました。自動で再接続しています...', 3200);
+          } else {
+            showToast('サーバーとの接続が切れました');
+          }
         });
       } else {
         showToast('オフラインプレビュー表示中（通信にはサーバー起動が必要です）', 3800);
