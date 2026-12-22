@@ -11,6 +11,7 @@ const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_IMAGE_DATAURL_LEN = 1_500_000; // 約1.1MBまで
 const MAX_STORED_ROOMS = 500;
 const MAX_SEEN_CLIENTS = 2000;
+const RECONNECT_GRACE_MS = 60 * 1000; // 60秒以内なら再接続で復帰可能
 
 const VALID_REACTIONS = new Set(['like', 'agree', 'god']);
 const REACTION_LABELS = {
@@ -87,7 +88,9 @@ const ENV_ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || '';
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
-  maxHttpBufferSize: 5e6
+  maxHttpBufferSize: 5e6,
+  pingInterval: 20000,
+  pingTimeout: 25000
 });
 
 app.set('trust proxy', 1);
@@ -492,6 +495,7 @@ app.get('*', (req, res) => {
 // =====================================
 let waitingQueue = []; // { socketId, joinedAt }[]
 const activeRooms = new Map(); // roomId -> { socketIds, clientMap, usedTopicIds, lastTopicId }
+const pendingDisconnects = new Map(); // clientId -> { roomId, timer }
 
 function broadcastOnlineCount() {
   io.emit('online_count', { count: io.engine.clientsCount });
@@ -508,6 +512,12 @@ function getRoomRecord(roomId) {
 function leaveCurrentRoom(socket, notifyPartner) {
   const roomId = socket.data.roomId;
   if (!roomId) return;
+
+  const clientId = socket.data.clientId;
+  if (clientId && pendingDisconnects.has(clientId)) {
+    clearTimeout(pendingDisconnects.get(clientId).timer);
+    pendingDisconnects.delete(clientId);
+  }
 
   socket.leave(roomId);
   socket.data.roomId = null;
@@ -536,6 +546,52 @@ io.on('connection', (socket) => {
   socket.data.lastReactAt = 0;
 
   broadcastOnlineCount();
+
+  // スマホのバックグラウンド復帰・一瞬の切断から自動で元の部屋に戻す
+  socket.on('resume_room', (payload) => {
+    const clientId = cleanClientId(payload?.clientId, '');
+    if (!clientId) return;
+    socket.data.clientId = clientId;
+
+    const pending = pendingDisconnects.get(clientId);
+    if (!pending) return;
+
+    const active = activeRooms.get(pending.roomId);
+    if (!active) {
+      pendingDisconnects.delete(clientId);
+      return;
+    }
+
+    clearTimeout(pending.timer);
+    pendingDisconnects.delete(clientId);
+
+    // 古い socketId を新しい socket.id に差し替え
+    const oldSocketId = Object.keys(active.clientMap).find((sid) => active.clientMap[sid] === clientId);
+    if (oldSocketId) {
+      delete active.clientMap[oldSocketId];
+      active.socketIds = active.socketIds.filter((id) => id !== oldSocketId);
+    }
+    active.clientMap[socket.id] = clientId;
+    active.socketIds.push(socket.id);
+
+    socket.join(pending.roomId);
+    socket.data.roomId = pending.roomId;
+
+    const room = getRoomRecord(pending.roomId);
+    const me = room?.participants?.find((p) => p.clientId === clientId);
+    if (me) {
+      socket.data.profile = {
+        nickname: me.nickname,
+        favoriteCard: me.favoriteCard,
+        playstyle: me.playstyle
+      };
+    }
+
+    socket.emit('room_resumed', { roomId: pending.roomId });
+    socket.to(pending.roomId).emit('partner_reconnected', {
+      message: '相手が再接続しました'
+    });
+  });
 
   socket.on('find_match', (payload) => {
     leaveCurrentRoom(socket, true);
@@ -789,141 +845,4 @@ io.on('connection', (socket) => {
     socket.data.lastTopicAt = now;
 
     if (store.topics.length === 0) {
-      socket.emit('topic_empty', { message: '現在お題が登録されていません' });
-      return;
-    }
-
-    const validIds = new Set(store.topics.map((t) => t.id));
-    for (const id of Array.from(active.usedTopicIds)) {
-      if (!validIds.has(id)) active.usedTopicIds.delete(id);
-    }
-
-    const drawerSocketId = socket.id;
-    const partnerSocketId = active.socketIds.find((id) => id !== drawerSocketId) || drawerSocketId;
-    const drawerClientId = active.clientMap[drawerSocketId] || socket.data.clientId || drawerSocketId;
-    const partnerClientId = active.clientMap[partnerSocketId] || partnerSocketId;
-
-    let seenDrawer = getClientSeenSet(drawerClientId, validIds);
-    let seenPartner = drawerClientId === partnerClientId
-      ? seenDrawer
-      : getClientSeenSet(partnerClientId, validIds);
-
-    let cycled = false;
-    if (active.usedTopicIds.size >= validIds.size) {
-      active.usedTopicIds.clear();
-      cycled = true;
-    }
-
-    let notInRoom = store.topics.filter((t) => !active.usedTopicIds.has(t.id));
-    if (notInRoom.length > 1 && active.lastTopicId) {
-      const noBackToBack = notInRoom.filter((t) => t.id !== active.lastTopicId);
-      if (noBackToBack.length > 0) notInRoom = noBackToBack;
-    }
-
-    let pool = notInRoom.filter((t) => !seenDrawer.has(t.id) && !seenPartner.has(t.id));
-    if (pool.length === 0) {
-      pool = notInRoom.filter((t) => !seenDrawer.has(t.id));
-    }
-    if (pool.length === 0) {
-      pool = notInRoom.filter((t) => !seenPartner.has(t.id));
-    }
-    if (pool.length === 0) {
-      cycled = true;
-      seenDrawer = new Set(active.usedTopicIds);
-      if (drawerClientId !== partnerClientId) {
-        seenPartner = new Set(active.usedTopicIds);
-      } else {
-        seenPartner = seenDrawer;
-      }
-      pool = notInRoom;
-    }
-
-    const chosen = pool[Math.floor(Math.random() * pool.length)];
-    active.usedTopicIds.add(chosen.id);
-    active.lastTopicId = chosen.id;
-
-    if (drawerClientId === partnerClientId) {
-      seenDrawer.add(chosen.id);
-      saveClientSeenSet(drawerClientId, seenDrawer);
-    } else {
-      seenDrawer.add(chosen.id);
-      seenPartner.add(chosen.id);
-      saveClientSeenSet(drawerClientId, seenDrawer);
-      saveClientSeenSet(partnerClientId, seenPartner);
-    }
-
-    const msg = {
-      id: crypto.randomUUID(),
-      type: 'topic',
-      senderId: socket.id,
-      senderName: socket.data.profile?.nickname || '名無しのデュエリスト',
-      text: chosen.text,
-      timestamp: now
-    };
-
-    const room = getRoomRecord(roomId);
-    if (room) {
-      room.messages.push(msg);
-      room.lastActivityAt = now;
-      scheduleSave();
-    }
-
-    for (const sid of active.socketIds) {
-      const targetSocket = io.sockets.sockets.get(sid);
-      if (!targetSocket) continue;
-      const cid = active.clientMap[sid] || sid;
-      const seenCount = getClientSeenSet(cid, validIds).size;
-      const remainingTopics = Math.max(0, validIds.size - seenCount);
-      targetSocket.emit('topic_drawn', {
-        ...msg,
-        totalTopics: validIds.size,
-        remainingTopics,
-        cycled
-      });
-    }
-  });
-
-  socket.on('report_partner', (payload) => {
-    const roomId = socket.data.roomId;
-    if (!roomId) return;
-    const room = getRoomRecord(roomId);
-    if (!room) return;
-
-    room.reported = true;
-    room.reports.push({
-      by: socket.data.profile?.nickname || '不明',
-      reason: cleanText(payload?.reason, 120, 'その他'),
-      timestamp: Date.now()
-    });
-    room.lastActivityAt = Date.now();
-    scheduleSave();
-
-    socket.emit('report_sent', { message: '通報を受け付けました' });
-  });
-
-  socket.on('leave_chat', () => {
-    leaveCurrentRoom(socket, true);
-  });
-
-  socket.on('disconnect', () => {
-    removeFromQueue(socket.id);
-    leaveCurrentRoom(socket, true);
-    broadcastOnlineCount();
-  });
-});
-
-// 起動・初期お題投入・定期クリーニング
-loadStore();
-seedDefaultTopics();
-pruneExpiredRooms();
-setInterval(() => {
-  pruneExpiredRooms();
-  const now = Date.now();
-  for (const [token, exp] of adminSessions.entries()) {
-    if (exp < now) adminSessions.delete(token);
-  }
-}, 10 * 60 * 1000);
-
-server.listen(PORT, () => {
-  console.log(`DM-CONNECT running on http://localhost:${PORT}`);
-});
+      socket.emit('topic_empty', { message: '
