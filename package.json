@@ -1,0 +1,16 @@
+{
+  "name": "dm-connect",
+  "version": "1.1.0",
+  "description": "デュエル・マスターズ（TCG）プレイヤー交流ランダムチャット（非公式）",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "socket.io": "^4.8.1"
+  }
+}
